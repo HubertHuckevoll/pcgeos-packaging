@@ -9,13 +9,12 @@ if [[ ! -f "$CONFIG_FILE" ]]; then
     exit 1
 fi
 
+# shellcheck source=pack-ensemble.conf
 source "$CONFIG_FILE"
 
 BUILD_VARIANTS=()
 
 ENSEMBLE_DIR_NAME="ENSEMBLE"
-BASEBOX_ARCHIVE_ENSEMBLE_DIR_NAME="ENSEMBLE"
-BASEBOX_DIR_NAME="BASEBOX"
 TEMPLATE_DIR_NAME="templ"
 APP_TEMPLATE_DIR="/app/templ"
 DOWNLOAD_DIR_NAME="downloads"
@@ -28,30 +27,6 @@ REGULAR_OUTPUT_DIR_NAME="english"
 GERMAN_OUTPUT_DIR_NAME="german"
 OUTPUT_ARCHIVE_PREFIX="ens"
 OUTPUT_ARCHIVE_SUFFIX=".zip"
-HOST_PATH_PLACEHOLDER="{{HOST_PATH}}"
-BASEBOX_BUILD_PLACEHOLDER="{{BASEBOX_BUILD}}"
-WINDOWS_BASEBOX_EXE_PLACEHOLDER="{{WINDOWS_BASEBOX_EXE}}"
-WINDOWS_BASEBOX_EXE_FILE_NAME="basebox.exe"
-
-GEOS_ARCHIVE_ENSEMBLE_DIR_NAMES=(
-    ensemble
-    ENSEMBLE
-)
-
-BASEBOX_RUNTIME_DIRS=(
-    binl64
-    binrpi64
-    binnt64
-)
-
-BASEBOX_CONFIG_FILE_NAME="basebox.conf"
-BASEBOX_LAUNCH_TEMPLATE_FILE_NAME="basebox.launch.templ.conf"
-UPDATE_MARKER_FILE_NAME="update.txt"
-LINUX_DEPS_HELPER_FILE_NAME="ensemble-linux-deps.sh"
-LINUX_LAUNCHER_FILE_NAME="ensemble.sh"
-WINDOWS_LAUNCHER_FILE_NAME="ensemble.cmd"
-LINUX_RUN_LAUNCHER_FILE_NAME="ensemble-run.sh"
-WINDOWS_RUN_LAUNCHER_FILE_NAME="ensemble-run.cmd"
 
 REQUIRED_VARIANTS=(
     "regular|$GEOS_ZIP_URL|$OUTPUT_DIR/$REGULAR_OUTPUT_DIR_NAME|$ENSEMBLE_PACKAGE_VERSION|e"
@@ -59,20 +34,6 @@ REQUIRED_VARIANTS=(
 
 OPTIONAL_VARIANTS=(
     "german|$GEOS_GERMAN_ZIP_URL|$OUTPUT_DIR/$GERMAN_OUTPUT_DIR_NAME|$ENSEMBLE_PACKAGE_VERSION|d"
-)
-
-TOP_LEVEL_LAUNCHERS=(
-    "$LINUX_LAUNCHER_FILE_NAME"
-    "$WINDOWS_LAUNCHER_FILE_NAME"
-)
-
-TOP_LEVEL_RUN_LAUNCHERS=(
-    "$LINUX_RUN_LAUNCHER_FILE_NAME"
-    "$WINDOWS_RUN_LAUNCHER_FILE_NAME"
-)
-
-TOP_LEVEL_HELPERS=(
-    "$LINUX_DEPS_HELPER_FILE_NAME"
 )
 
 DOWNLOADER=""
@@ -83,12 +44,7 @@ GEOS_ZIP_PATH=""
 BASEBOX_ZIP_PATH=""
 GEOS_EXTRACT_DIR=""
 BASEBOX_EXTRACT_DIR=""
-GEOS_ARCHIVE_ENSEMBLE_DIR=""
-BASEBOX_ARCHIVE_ENSEMBLE_DIR=""
-BASEBOX_ARCHIVE_ROOT_DIR=""
-DETECTED_BASEBOX_BUILD_NAME=""
 STAGED_ENSEMBLE_DIR=""
-STAGED_BASEBOX_ROOT_DIR=""
 OUTPUT_ZIP_PATH=""
 OUTPUT_NAME=""
 VARIANT_OUTPUT_DIR=""
@@ -137,7 +93,7 @@ select_downloader() {
 check_required_tools() {
     progress 'check_required_tools'
     local cmd
-    for cmd in unzip zip find awk sed; do
+    for cmd in unzip zip awk; do
         require_cmd "$cmd"
     done
     select_downloader
@@ -160,13 +116,13 @@ resolve_template_dir() {
     )
 
     for candidate in "${candidates[@]}"; do
-        if [[ -f "$candidate/$BASEBOX_CONFIG_FILE_NAME" && -f "$candidate/$BASEBOX_LAUNCH_TEMPLATE_FILE_NAME" && -f "$candidate/$LINUX_LAUNCHER_FILE_NAME" && -f "$candidate/$WINDOWS_LAUNCHER_FILE_NAME" && -f "$candidate/$LINUX_RUN_LAUNCHER_FILE_NAME" && -f "$candidate/$WINDOWS_RUN_LAUNCHER_FILE_NAME" && -f "$candidate/$LINUX_DEPS_HELPER_FILE_NAME" && -f "$candidate/$UPDATE_MARKER_FILE_NAME" ]]; then
+        if [[ -f "$candidate/basebox.conf" && -f "$candidate/ensemble.sh" &&
+              -f "$candidate/ensemble.cmd" ]]; then
             TEMPLATE_DIR_RESOLVED="$candidate"
             return
         fi
     done
-
-    die "Could not find templates directory with $BASEBOX_CONFIG_FILE_NAME, $BASEBOX_LAUNCH_TEMPLATE_FILE_NAME, launcher templates, run launcher templates, $LINUX_DEPS_HELPER_FILE_NAME, and $UPDATE_MARKER_FILE_NAME."
+    die "Missing root launchers or basebox.conf."
 }
 
 init_work_root() {
@@ -183,9 +139,6 @@ init_basebox_workspace() {
 
     BASEBOX_ZIP_PATH="$TMP_WORK_ROOT/shared/$DOWNLOAD_DIR_NAME/$BASEBOX_ZIP_FILE_NAME"
     BASEBOX_EXTRACT_DIR="$TMP_WORK_ROOT/shared/$EXTRACT_DIR_NAME/$BASEBOX_EXTRACT_DIR_NAME"
-    BASEBOX_ARCHIVE_ENSEMBLE_DIR=""
-    BASEBOX_ARCHIVE_ROOT_DIR=""
-    DETECTED_BASEBOX_BUILD_NAME=""
 
     rm -rf "$TMP_WORK_ROOT/shared"
     mkdir -p \
@@ -204,9 +157,7 @@ init_variant_workspace() {
 
     GEOS_ZIP_PATH="$TMP_ROOT/$DOWNLOAD_DIR_NAME/$GEOS_ZIP_FILE_NAME"
     GEOS_EXTRACT_DIR="$TMP_ROOT/$EXTRACT_DIR_NAME/$GEOS_EXTRACT_DIR_NAME"
-    GEOS_ARCHIVE_ENSEMBLE_DIR=""
     STAGED_ENSEMBLE_DIR=""
-    STAGED_BASEBOX_ROOT_DIR=""
 
     mkdir -p \
         "$(dirname "$GEOS_ZIP_PATH")" \
@@ -238,99 +189,48 @@ download_file() {
     fi
 }
 
-find_archive_dir() {
-    local extract_dir="$1"
-    local display_name="$2"
-    local match=""
-    local name
-
-    shift 2
-
-    for name in "$@"; do
-        if [[ -d "$extract_dir/$name" ]]; then
-            [[ -z "$match" ]] || die "$display_name archive contains multiple supported top-level directories."
-            match="$extract_dir/$name"
-        fi
-    done
-
-    [[ -n "$match" ]] || die "$display_name archive must contain a supported top-level directory."
-    printf '%s\n' "$match"
-}
-
-join_runtime_dirs() {
-    local joined=""
-    local rel
-
-    for rel in "${BASEBOX_RUNTIME_DIRS[@]}"; do
-        if [[ -n "$joined" ]]; then
-            joined="$joined, $rel"
-        else
-            joined="$rel"
-        fi
-    done
-
-    printf '%s\n' "$joined"
-}
-
-has_basebox_runtime_dirs() {
-    local candidate_dir="$1"
-    local rel
-
-    for rel in "${BASEBOX_RUNTIME_DIRS[@]}"; do
-        [[ -d "$candidate_dir/$rel" ]] || return 1
-    done
-
-    return 0
-}
-
-detect_basebox_build_dir() {
-    progress 'detect_basebox_build_dir'
-    local candidate
-    local candidate_name
-    local required_dirs
-    local -a matches=()
-
-    BASEBOX_ARCHIVE_ROOT_DIR="$BASEBOX_ARCHIVE_ENSEMBLE_DIR/$BASEBOX_DIR_NAME"
-    [[ -d "$BASEBOX_ARCHIVE_ROOT_DIR" ]] || die "Basebox archive must contain $BASEBOX_ARCHIVE_ENSEMBLE_DIR_NAME/$BASEBOX_DIR_NAME/<build-folder>."
-
-    shopt -s nullglob
-    for candidate in "$BASEBOX_ARCHIVE_ROOT_DIR"/*; do
-        [[ -d "$candidate" ]] || continue
-        if has_basebox_runtime_dirs "$candidate"; then
-            matches+=("$candidate")
-        fi
-    done
-    shopt -u nullglob
-
-    if [[ "${#matches[@]}" -eq 0 ]]; then
-        required_dirs="$(join_runtime_dirs)"
-        die "No Basebox build folder found under $BASEBOX_ARCHIVE_ENSEMBLE_DIR_NAME/$BASEBOX_DIR_NAME. Expected a folder containing directories: $required_dirs"
+# Validate member names before extraction. A component owns exactly one
+# version directory. Only the DOS archive also supplies root files.
+extract_component() {
+    local archive=$1 dest=$2 component=$3 version file
+    local -a required
+    unzip -Z -l "$archive" | awk '/^l/ {bad=1} END {exit bad}' ||
+        die "Links are not allowed in $component."
+    version=$(unzip -Z1 "$archive" | LC_ALL=C awk -F/ -v part="$component" '
+        $1 != "ENSEMBLE" || /[^A-Za-z0-9_@.\/-]/ || /\/\// || /\/\./ ||
+        /\.(\/|$)/ || seen[toupper($0)]++ {exit 1}
+        $0 == "ENSEMBLE/" || $0 == "ENSEMBLE/" part "/" {next}
+        part == "FREEGEOS" && /^ENSEMBLE\/ENSEMBLE\.BAT$/ {next}
+        $2 != part || NF < 4 || $3 !~ /^[A-Za-z0-9][A-Za-z0-9_.-]*$/ ||
+        length($3) > 32 || toupper($3) ~ /^(CON|PRN|NUL|AUX|COM[0-9]|LPT[0-9])(\.|$)/ {exit 1}
+        part == "FREEGEOS" {
+            n=split($3, a, ".")
+            if ($3 != toupper($3) || n>2 || length(a[1])>8 || length(a[2])>3) exit 1
+        }
+        version != "" && "x" version != "x" $3 {exit 1}
+        {version=$3}
+        END {if (!length(version)) exit 1; print version}
+    ') || die "Invalid or ambiguous $component ZIP layout."
+    unzip -q "$archive" -d "$dest"
+    local tree="$dest/ENSEMBLE/$component/$version"
+    if [[ $component == FREEGEOS ]]; then
+        [[ -s "$dest/ENSEMBLE/ENSEMBLE.BAT" &&
+           ! -e "$tree/SETUP/ACTIVATE/ENSEMBLE.BAT" ]] ||
+            die "Invalid DOS startup files."
+        required=(GSETUP.EXE GSETUP.BAT GINST.BAT GACT.BAT BOOT/NET.INI BOOT/GFS.IMG
+                  BOOT/SYSTEM/GEOS.GEO SETUP/ACTIVATE/LOADER.EXE SETUP/ACTIVATE/VERSION.TXT)
+        awk -v tag="$version" '/^versionTag[ \t]*=/ {
+                 sub(/^versionTag[ \t]*=[ \t]*/, ""); sub(/[ \t\r]+$/, "")
+                 if ("x" $0 != "x" tag) exit 1; n++
+             }
+             END {if (n != 1) exit 1}' "$tree/BOOT/NET.INI" || die "Wrong PC/GEOS versionTag."
+    else
+        required=(binl64/basebox binmac/basebox binnt64/basebox.exe binrpi64/basebox
+                  ensemble-run.sh ensemble-run.cmd ensemble-linux-deps.sh basebox.launch.templ.conf)
     fi
-
-    if [[ "${#matches[@]}" -gt 1 ]]; then
-        die "Multiple Basebox build folders found under $BASEBOX_ARCHIVE_ENSEMBLE_DIR_NAME/$BASEBOX_DIR_NAME; archive layout is ambiguous."
-    fi
-
-    candidate_name="${matches[0]##*/}"
-    [[ -n "$candidate_name" ]] || die 'Could not resolve Basebox build folder name.'
-    DETECTED_BASEBOX_BUILD_NAME="$candidate_name"
-}
-
-extract_basebox_archive() {
-    progress 'extract_basebox_archive'
-
-    unzip -q "$BASEBOX_ZIP_PATH" -d "$BASEBOX_EXTRACT_DIR"
-
-    BASEBOX_ARCHIVE_ENSEMBLE_DIR="$(find_archive_dir "$BASEBOX_EXTRACT_DIR" "Basebox" "$BASEBOX_ARCHIVE_ENSEMBLE_DIR_NAME")"
-    detect_basebox_build_dir
-}
-
-extract_geos_archive() {
-    progress 'extract_geos_archive'
-
-    unzip -q "$GEOS_ZIP_PATH" -d "$GEOS_EXTRACT_DIR"
-
-    GEOS_ARCHIVE_ENSEMBLE_DIR="$(find_archive_dir "$GEOS_EXTRACT_DIR" "GEOS" "${GEOS_ARCHIVE_ENSEMBLE_DIR_NAMES[@]}")"
+    for file in "${required[@]}"; do
+        [[ -f "$tree/$file" && -s "$tree/$file" ]] || die "Missing $component/$version/$file."
+    done
 }
 
 prepare_output_paths() {
@@ -341,7 +241,6 @@ prepare_output_paths() {
 
     VARIANT_OUTPUT_DIR="$variant_output_dir"
     STAGED_ENSEMBLE_DIR="$VARIANT_OUTPUT_DIR/$ENSEMBLE_DIR_NAME"
-    STAGED_BASEBOX_ROOT_DIR="$STAGED_ENSEMBLE_DIR/$BASEBOX_DIR_NAME"
     OUTPUT_NAME="$OUTPUT_ARCHIVE_PREFIX${package_version}${language_suffix}$OUTPUT_ARCHIVE_SUFFIX"
     OUTPUT_ZIP_PATH="$VARIANT_OUTPUT_DIR/$OUTPUT_NAME"
 }
@@ -352,47 +251,10 @@ stage_ensemble_tree() {
     rm -rf "$STAGED_ENSEMBLE_DIR"
     rm -f "$OUTPUT_ZIP_PATH"
 
-    mv "$GEOS_ARCHIVE_ENSEMBLE_DIR" "$STAGED_ENSEMBLE_DIR"
-}
-
-stage_basebox_tree() {
-    progress 'stage_basebox_tree'
-    local -a items=()
-
-    mkdir -p "$STAGED_ENSEMBLE_DIR"
-
-    shopt -s dotglob nullglob
-    items=("$BASEBOX_ARCHIVE_ENSEMBLE_DIR"/*)
-    shopt -u dotglob
-
-    [[ "${#items[@]}" -gt 0 ]] || die 'Basebox archive has no files to stage.'
-
-    cp -a "${items[@]}" "$STAGED_ENSEMBLE_DIR/"
-    shopt -u nullglob
-}
-
-add_basebox_version() {
-    progress 'add_basebox_version'
-    local -a version_files=("$STAGED_ENSEMBLE_DIR"/FREEGEOS/*/SETUP/ACTIVATE/VERSION.TXT)
-
-    [[ "${#version_files[@]}" -eq 1 && -f "${version_files[0]}" ]] \
-        || die 'Expected one FreeGEOS SETUP/ACTIVATE/VERSION.TXT; rebuild the GEOS archive.'
-    [[ "$DETECTED_BASEBOX_BUILD_NAME" =~  ^(BLD)?([0-9]+((BETA|RC)[0-9]+)?)$ ]] \
-        || die "Invalid Basebox build folder: $DETECTED_BASEBOX_BUILD_NAME"
-
-    printf 'Basebox Build %s\r\n' "${BASH_REMATCH[1]}" >> "${version_files[0]}"
-}
-
-stage_basebox_configs() {
-    progress 'stage_basebox_configs'
-    mkdir -p "$STAGED_BASEBOX_ROOT_DIR"
-
-    cp "$TEMPLATE_DIR_RESOLVED/$BASEBOX_CONFIG_FILE_NAME" "$STAGED_ENSEMBLE_DIR/$BASEBOX_CONFIG_FILE_NAME"
-
-    # Mount the parent directory so DOS C: contains the launcher folder.
-    sed \
-        -e "s|$HOST_PATH_PLACEHOLDER|..|g" \
-        "$TEMPLATE_DIR_RESOLVED/$BASEBOX_LAUNCH_TEMPLATE_FILE_NAME" > "$STAGED_BASEBOX_ROOT_DIR/$BASEBOX_LAUNCH_TEMPLATE_FILE_NAME"
+    mv "$GEOS_EXTRACT_DIR/ENSEMBLE" "$STAGED_ENSEMBLE_DIR"
+    cp -a "$BASEBOX_EXTRACT_DIR/ENSEMBLE/BASEBOX" "$STAGED_ENSEMBLE_DIR/"
+    cp "$TEMPLATE_DIR_RESOLVED/"{ensemble.sh,ensemble.cmd,basebox.conf} "$STAGED_ENSEMBLE_DIR/"
+    chmod +x "$STAGED_ENSEMBLE_DIR/ensemble.sh"
 }
 
 resolve_build_variants() {
@@ -424,44 +286,6 @@ cleanup_staged_ensemble_tree() {
             die "Invalid DELETE_STAGED_ENSEMBLE_DIRS '$DELETE_STAGED_ENSEMBLE_DIRS' (expected: yes/no/true/false/1/0)"
             ;;
     esac
-}
-
-escape_sed_replacement() {
-    printf '%s' "$1" | sed 's/[\\|&]/\\&/g'
-}
-
-install_launchers() {
-    progress 'install_launchers'
-    local launcher
-    local run_launcher
-    local escaped_basebox_build
-    local escaped_windows_basebox_exe
-
-    escaped_basebox_build="$(escape_sed_replacement "$DETECTED_BASEBOX_BUILD_NAME")"
-    escaped_windows_basebox_exe="$(escape_sed_replacement "$WINDOWS_BASEBOX_EXE_FILE_NAME")"
-
-    for launcher in "${TOP_LEVEL_LAUNCHERS[@]}"; do
-        cp "$TEMPLATE_DIR_RESOLVED/$launcher" "$STAGED_ENSEMBLE_DIR/$launcher"
-    done
-
-    for run_launcher in "${TOP_LEVEL_RUN_LAUNCHERS[@]}"; do
-        sed \
-            -e "s|$BASEBOX_BUILD_PLACEHOLDER|$escaped_basebox_build|g" \
-            -e "s|$WINDOWS_BASEBOX_EXE_PLACEHOLDER|$escaped_windows_basebox_exe|g" \
-            "$TEMPLATE_DIR_RESOLVED/$run_launcher" > "$STAGED_BASEBOX_ROOT_DIR/$run_launcher.update"
-    done
-
-    chmod +x "$STAGED_ENSEMBLE_DIR/$LINUX_LAUNCHER_FILE_NAME"
-    chmod +x "$STAGED_BASEBOX_ROOT_DIR/$LINUX_RUN_LAUNCHER_FILE_NAME.update"
-}
-
-install_helpers() {
-    progress 'install_helpers'
-    local helper
-
-    for helper in "${TOP_LEVEL_HELPERS[@]}"; do
-        cp "$TEMPLATE_DIR_RESOLVED/$helper" "$STAGED_BASEBOX_ROOT_DIR/$helper"
-    done
 }
 
 build_archive() {
@@ -497,15 +321,9 @@ build_variant() {
 
     init_variant_workspace "$variant_key"
     download_file "$geos_zip_url" "$GEOS_ZIP_PATH"
-    extract_geos_archive
+    extract_component "$GEOS_ZIP_PATH" "$GEOS_EXTRACT_DIR" FREEGEOS
     prepare_output_paths "$variant_output_dir" "$package_version" "$language_suffix"
     stage_ensemble_tree
-    stage_basebox_tree
-    add_basebox_version
-    stage_basebox_configs
-    install_launchers
-    install_helpers
-    cp "$TEMPLATE_DIR_RESOLVED/$UPDATE_MARKER_FILE_NAME" "$STAGED_ENSEMBLE_DIR/$UPDATE_MARKER_FILE_NAME"
     build_archive
     verify_zip_layout
     cleanup_staged_ensemble_tree
@@ -530,7 +348,7 @@ main() {
     resolve_build_variants
     init_basebox_workspace
     download_file "$BASEBOX_ZIP_URL" "$BASEBOX_ZIP_PATH"
-    extract_basebox_archive
+    extract_component "$BASEBOX_ZIP_PATH" "$BASEBOX_EXTRACT_DIR" BASEBOX
 
     for variant_spec in "${BUILD_VARIANTS[@]}"; do
         IFS='|' read -r variant_key geos_zip_url variant_output_dir package_version language_suffix <<< "$variant_spec"
