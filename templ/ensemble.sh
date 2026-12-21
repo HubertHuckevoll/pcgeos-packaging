@@ -43,11 +43,6 @@ if [ -z "$default" ]; then
     done
 fi
 LC_ALL=C valid "$default" || fail 'Invalid or missing Basebox version.'
-run=${BASEBOX_BUILD:-$default}
-LC_ALL=C valid "$run" || fail 'Invalid or missing BASEBOX_BUILD.'
-if [ -f UPDATE.BAT ] && [ "$run" != "$default" ]; then
-    fail 'Remove the BASEBOX_BUILD override to apply the pending update.'
-fi
 : > ensemble.log
 export BASEBOX_VERSION="$default"
-exec sh "BASEBOX/$run/ensemble-run.sh" "$@"
+exec sh "BASEBOX/$BASEBOX_VERSION/ensemble-run.sh" "$@"

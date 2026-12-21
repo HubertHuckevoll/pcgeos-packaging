@@ -24,15 +24,8 @@ if not defined BASEBOX_VERSION (
     )
 )
 if not defined BASEBOX_VERSION goto invalid
-if not defined BASEBOX_BUILD set "BASEBOX_BUILD=%BASEBOX_VERSION%"
-setlocal EnableDelayedExpansion
-set "tag=!BASEBOX_BUILD!"
-call :validate
-if errorlevel 1 goto invalid
-if exist UPDATE.BAT if not "!tag!"=="!BASEBOX_VERSION!" goto invalid
-endlocal
 type nul > ensemble.log
-call "BASEBOX\%BASEBOX_BUILD%\ensemble-run.cmd" %*
+call "BASEBOX\%BASEBOX_VERSION%\ensemble-run.cmd" %*
 set "status=%errorlevel%"
 popd
 exit /b %status%
@@ -85,6 +78,6 @@ if not exist "BASEBOX\!tag!\ensemble-run.cmd" exit /b 1
 exit /b 0
 
 :invalid
-echo Invalid or ambiguous Basebox selection. Check UPDATE.BAT and BASEBOX_BUILD. 1>&2
+echo Invalid or ambiguous Basebox selection. Check UPDATE.BAT and BASEBOX\basebox.launch.conf. 1>&2
 popd
 exit /b 1
