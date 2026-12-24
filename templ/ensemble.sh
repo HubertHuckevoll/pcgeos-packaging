@@ -13,36 +13,35 @@ valid() {
         [ ! -L "BASEBOX/$1/ensemble-run.sh" ]
 }
 
-# Read data only. A malformed or repeated selection must stop startup.
+# Read the saved selection as data. Never execute configuration text.
 selection() {
-    [ ! -L "$1" ] || return 1
-    [ -e "$1" ] || return 0
-    [ -f "$1" ] || return 1
-    LC_ALL=C awk -v prefix="$2" '
+    [ -f BASEBOX/basebox.launch.conf ] && [ ! -L BASEBOX/basebox.launch.conf ] || return 1
+    LC_ALL=C awk '
         { sub(/\r$/, "") }
-        tolower($0) ~ /^[ \t]*@?rem[ \t]+basebox/ ||
-        /^# BASEBOX_VERSION=/ {
-            if (index($0, prefix) != 1 || seen++ || length($0) == length(prefix)) exit 1
-            print substr($0, length(prefix) + 1)
-        }' "$1"
+        /^# BASEBOX_VERSION/ {
+            if (index($0, "# BASEBOX_VERSION=") != 1 || seen++) exit 1
+            print substr($0, 19)
+        }
+        END {if (!seen) exit 1}' BASEBOX/basebox.launch.conf
 }
 
-[ ! -L BASEBOX ] || fail 'Invalid Basebox path.'
-pending=$(selection UPDATE.BAT 'rem BASEBOX=') || fail 'Invalid UPDATE.BAT directive.'
-default=$pending
-if [ -z "$default" ]; then
-    default=$(selection BASEBOX/basebox.launch.conf '# BASEBOX_VERSION=') ||
-        fail 'Invalid Basebox selection.'
+[ -d BASEBOX ] && [ ! -L BASEBOX ] || fail 'Invalid Basebox path.'
+pending=0
+# SETUP.NEW holds Basebox setup until EnsUpd publishes the DOS setup.
+if [ ! -e FREEGEOS/SETUP.NEW ] && [ ! -L FREEGEOS/SETUP.NEW ]; then
+    if [ -e BASEBOX/setup.sh ] || [ -L BASEBOX/setup.sh ] ||
+       [ -e BASEBOX/setup.cmd ] || [ -L BASEBOX/setup.cmd ]; then
+        [ -f BASEBOX/setup.sh ] && [ ! -L BASEBOX/setup.sh ] || fail 'Missing Basebox setup.sh.'
+        sh BASEBOX/setup.sh || fail 'Basebox setup failed. Start Ensemble again to retry.'
+        pending=1
+    fi
 fi
-if [ -z "$default" ]; then
-    for dir in BASEBOX/*; do
-        tag=${dir##*/}
-        LC_ALL=C valid "$tag" || continue
-        [ -z "$default" ] || fail 'Multiple Basebox versions. Select one in BASEBOX/basebox.launch.conf.'
-        default=$tag
-    done
-fi
+default=$(selection) || fail 'Invalid Basebox selection.'
 LC_ALL=C valid "$default" || fail 'Invalid or missing Basebox version.'
+if [ "$pending" = 1 ]; then
+    # Keep this platform's setup until the other script is removed.
+    rm -f BASEBOX/setup.cmd && rm -f BASEBOX/setup.sh || fail 'Cannot remove completed Basebox setup.'
+fi
 : > ensemble.log
 export BASEBOX_VERSION="$default"
 exec sh "BASEBOX/$BASEBOX_VERSION/ensemble-run.sh" "$@"

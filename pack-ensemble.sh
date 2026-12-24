@@ -190,7 +190,7 @@ download_file() {
 }
 
 # Validate member names before extraction. A component owns exactly one
-# version directory. Only the DOS archive also supplies root files.
+# version directory and its setup scripts. The DOS archive supplies ENSEMBLE.BAT.
 extract_component() {
     local archive=$1 dest=$2 component=$3 version file
     local -a required
@@ -201,6 +201,9 @@ extract_component() {
         /\.(\/|$)/ || seen[toupper($0)]++ {exit 1}
         $0 == "ENSEMBLE/" || $0 == "ENSEMBLE/" part "/" {next}
         part == "FREEGEOS" && /^ENSEMBLE\/ENSEMBLE\.BAT$/ {next}
+        part == "FREEGEOS" && $0 == "ENSEMBLE/FREEGEOS/SETUP.BAT" {next}
+        part == "BASEBOX" && ($0 == "ENSEMBLE/BASEBOX/setup.sh" ||
+                               $0 == "ENSEMBLE/BASEBOX/setup.cmd") {next}
         $2 != part || NF < 4 || $3 !~ /^[A-Za-z0-9][A-Za-z0-9_.-]*$/ ||
         length($3) > 32 || toupper($3) ~ /^(CON|PRN|NUL|AUX|COM[0-9]|LPT[0-9])(\.|$)/ {exit 1}
         part == "FREEGEOS" {
@@ -212,6 +215,16 @@ extract_component() {
         END {if (!length(version)) exit 1; print version}
     ') || die "Invalid or ambiguous $component ZIP layout."
     unzip -q "$archive" -d "$dest"
+    local setup
+    if [[ $component == FREEGEOS ]]; then
+        required=(SETUP.BAT)
+    else
+        required=(setup.sh setup.cmd)
+    fi
+    for setup in "${required[@]}"; do
+        [[ -s "$dest/ENSEMBLE/$component/$setup" &&
+           -f "$dest/ENSEMBLE/$component/$setup" ]] || die "Missing $component/$setup."
+    done
     local tree="$dest/ENSEMBLE/$component/$version"
     if [[ $component == FREEGEOS ]]; then
         [[ -s "$dest/ENSEMBLE/ENSEMBLE.BAT" &&
@@ -292,7 +305,10 @@ build_archive() {
     progress 'build_archive'
     (
         cd "$VARIANT_OUTPUT_DIR"
-        zip -r -dc "$OUTPUT_NAME" "$ENSEMBLE_DIR_NAME"
+        # Publish setup entries after all version files. The DOS entry is last.
+        zip -r -dc "$OUTPUT_NAME" "$ENSEMBLE_DIR_NAME" \
+            -x 'ENSEMBLE/FREEGEOS/SETUP.BAT' 'ENSEMBLE/BASEBOX/setup.sh' 'ENSEMBLE/BASEBOX/setup.cmd'
+        zip "$OUTPUT_NAME" ENSEMBLE/BASEBOX/setup.sh ENSEMBLE/BASEBOX/setup.cmd ENSEMBLE/FREEGEOS/SETUP.BAT
     )
 }
 

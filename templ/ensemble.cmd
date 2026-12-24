@@ -2,59 +2,44 @@
 setlocal EnableExtensions DisableDelayedExpansion
 pushd "%~dp0" || exit /b 1
 set "BASEBOX_VERSION="
-if exist UPDATE.BAT (
-    for /f "usebackq delims=" %%L in ("UPDATE.BAT") do (
-        set "line=%%L"
-        call :request
-        if errorlevel 1 goto invalid
-    )
-)
-if not defined BASEBOX_VERSION if exist "BASEBOX\basebox.launch.conf" (
-    for /f "usebackq delims=" %%L in ("BASEBOX\basebox.launch.conf") do (
-        set "line=%%L"
-        call :config
-        if errorlevel 1 goto invalid
-    )
-)
-if not defined BASEBOX_VERSION (
-    for /d %%D in (BASEBOX\*) do (
-        set "tag=%%~nxD"
-        call :candidate
-        if errorlevel 1 goto invalid
-    )
+set "pending="
+if exist "FREEGEOS\SETUP.NEW" goto selection
+if exist "BASEBOX\setup.sh" goto setup
+if not exist "BASEBOX\setup.cmd" goto selection
+:setup
+if not exist "BASEBOX\setup.cmd" goto invalid
+call "BASEBOX\setup.cmd"
+if errorlevel 1 goto invalid
+set "pending=1"
+:selection
+if not exist "BASEBOX\basebox.launch.conf" goto invalid
+for /f "usebackq delims=" %%L in ("BASEBOX\basebox.launch.conf") do (
+    set "line=%%L"
+    call :config
+    if errorlevel 1 goto invalid
 )
 if not defined BASEBOX_VERSION goto invalid
+if defined pending (
+    rem Keep this platform's setup until the other script is removed.
+    del /q "BASEBOX\setup.sh" >nul 2>&1
+    if exist "BASEBOX\setup.sh" goto invalid
+    del /q "BASEBOX\setup.cmd" >nul 2>&1
+    if exist "BASEBOX\setup.cmd" goto invalid
+)
 type nul > ensemble.log
 call "BASEBOX\%BASEBOX_VERSION%\ensemble-run.cmd" %*
 set "status=%errorlevel%"
 popd
 exit /b %status%
 
-:request
-setlocal EnableDelayedExpansion
-set "probe=!line: =!"
-set "probe=!probe:	=!"
-if "!probe:~0,1!"=="@" set "probe=!probe:~1!"
-if /i not "!probe:~0,10!"=="remBASEBOX" exit /b 0
-if not "!line:~0,12!"=="rem BASEBOX=" exit /b 1
-set "tag=!line:~12!"
-goto select
-
 :config
 setlocal EnableDelayedExpansion
-if not "!line:~0,18!"=="# BASEBOX_VERSION=" exit /b 0
+if not "!line:~0,17!"=="# BASEBOX_VERSION" (endlocal & exit /b 0)
+if not "!line:~0,18!"=="# BASEBOX_VERSION=" (endlocal & exit /b 1)
 set "tag=!line:~18!"
-:select
 call :validate
-if errorlevel 1 exit /b 1
-goto save
-
-:candidate
-setlocal EnableDelayedExpansion
-call :validate
-if errorlevel 1 exit /b 0
-:save
-if defined BASEBOX_VERSION exit /b 1
+if errorlevel 1 (endlocal & exit /b 1)
+if defined BASEBOX_VERSION (endlocal & exit /b 1)
 endlocal & set "BASEBOX_VERSION=%tag%"
 exit /b 0
 
@@ -78,6 +63,6 @@ if not exist "BASEBOX\!tag!\ensemble-run.cmd" exit /b 1
 exit /b 0
 
 :invalid
-echo Invalid or ambiguous Basebox selection. Check UPDATE.BAT and BASEBOX\basebox.launch.conf. 1>&2
+echo Invalid Basebox setup or selection. Check BASEBOX\basebox.launch.conf. 1>&2
 popd
 exit /b 1
