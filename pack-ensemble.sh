@@ -192,20 +192,74 @@ download_file() {
 # Validate member names before extraction. A component owns exactly one
 # version directory and its setup scripts. The DOS archive supplies ENSEMBLE.BAT.
 extract_component() {
-    local archive=$1 dest=$2 component=$3 version file
+    local archive=$1 dest=$2 component=$3 language=${4:-} version file
     local -a required
-    unzip -Z -l "$archive" | awk '/^l/ {bad=1} END {exit bad}' ||
-        die "Links are not allowed in $component."
+    # Info-ZIP can extract more ZIP features than the updater. Keep the
+    # shared format and ordinary-file checks separate from storage limits.
+    unzip -Z -v "$archive" | LC_ALL=C awk '
+        /^Central directory entry #[0-9]+:/ {directory=0}
+        /^  ENSEMBLE\// {directory=($0 ~ /\/$/)}
+        /32-bit CRC value \(hex\):/ && directory && $NF != "00000000" {bad=1}
+        /uncompressed size:/ && directory && $(NF-1)+0 {bad=1}
+        /minimum software version required to extract:/ && $NF+0 >= 4.5 {bad=1}
+        /compression method:/ && $0 !~ /: +(none \(stored\)|deflated)$/ {bad=1}
+        /file security status:/ && $0 !~ /: +not encrypted$/ {bad=1}
+        /disk number on which file begins:/ && $NF != 1 {bad=1}
+        /central directory contains [0-9]+ entries/ && $(NF-1)+0 > 65535 {bad=1}
+        /Unix file attributes \(/ && $NF !~ /^[-d?]/ {bad=1}
+        /MS-DOS file attributes \(/ {
+            hex=tolower($0); sub(/^.*\(/, "", hex); sub(/ hex.*$/, "", hex)
+            if (substr(hex,length(hex),1) ~ /[89a-f]/ ||
+                (length(hex)>2 && substr(hex,length(hex)-2,1) ~ /[4567c-f]/)) bad=1
+        }
+        END {exit bad}' || die "Unsupported $component ZIP format or file type."
+    unzip -Z -l "$archive" | LC_ALL=C awk -v part="$component" '
+        NF >= 10 && $2 ~ /^[0-9]+\.[0-9]+$/ {
+            type=substr($1,1,1); directory=($10 ~ /\/$/)
+            if ((type=="d" && !directory) || (type=="-" && directory)) bad=1
+            if ((part == "FREEGEOS" && ($10 == "ENSEMBLE/ENSEMBLE.BAT" ||
+                 $10 == "ENSEMBLE/FREEGEOS/SETUP.BAT")) ||
+                (part == "BASEBOX" && ($10 == "ENSEMBLE/BASEBOX/setup.sh" ||
+                 $10 == "ENSEMBLE/BASEBOX/setup.cmd"))) {
+                if (!$4 || $4+0 > 65535) bad=1
+            }
+        }
+        END {exit bad}' || die "Invalid $component entry type or setup size."
     version=$(unzip -Z1 "$archive" | LC_ALL=C awk -F/ -v part="$component" '
-        $1 != "ENSEMBLE" || /[^A-Za-z0-9_@.\/-]/ || /\/\// || /\/\./ ||
-        /\.(\/|$)/ || seen[toupper($0)]++ {exit 1}
+        function target(path, directory, key) {
+            key=toupper(path)
+            if ((key in names && names[key] != path) ||
+                (directory && key in files) || (!directory && (key in dirs || files[key]++))) exit 1
+            names[key]=path
+            if (directory) dirs[key]=1
+        }
+        {
+            if ($1 != "ENSEMBLE" || /[^A-Za-z0-9_@.\/-]/ || /\/\// || /\/\./ || /\.(\/|$)/) exit 1
+            directory=($0 ~ /\/$/); count=NF-directory
+            if (count-1>12) exit 1
+            path=""
+            for (i=1; i<=count; i++) {
+                if (toupper($i) ~ /^(CON|PRN|NUL|AUX|COM[0-9]|LPT[0-9])(\.|$)/) exit 1
+                name=$i
+                if (length(name)>32) {
+                    if (part != "BASEBOX" || i != 8 || count != 8 ||
+                        $4 !~ /^(binl64|binmac|binnt64|binrpi64)$/ ||
+                        $5 != "resources" || $6 != "shaders" || $7 != "_internal" ||
+                        name != "checkerboard-dedither-linearize.glsl") exit 1
+                    name="checkerboard-dedithe~DEBD17.glsl"
+                }
+                path=path (i>1 ? "/" : "") name
+                target(path, i<count || directory)
+            }
+            if (seen[toupper(path)]++) exit 1
+        }
         $0 == "ENSEMBLE/" || $0 == "ENSEMBLE/" part "/" {next}
         part == "FREEGEOS" && /^ENSEMBLE\/ENSEMBLE\.BAT$/ {next}
         part == "FREEGEOS" && $0 == "ENSEMBLE/FREEGEOS/SETUP.BAT" {next}
         part == "BASEBOX" && ($0 == "ENSEMBLE/BASEBOX/setup.sh" ||
                                $0 == "ENSEMBLE/BASEBOX/setup.cmd") {next}
         $2 != part || NF < 4 || $3 !~ /^[A-Za-z0-9][A-Za-z0-9_.-]*$/ ||
-        length($3) > 32 || toupper($3) ~ /^(CON|PRN|NUL|AUX|COM[0-9]|LPT[0-9])(\.|$)/ {exit 1}
+        length($3) > 32 {exit 1}
         part == "FREEGEOS" {
             n=split($3, a, ".")
             if ($3 != toupper($3) || n>2 || length(a[1])>8 || length(a[2])>3) exit 1
@@ -232,11 +286,24 @@ extract_component() {
             die "Invalid DOS startup files."
         required=(GSETUP.EXE GSETUP.BAT GINST.BAT GACT.BAT BOOT/NET.INI BOOT/GFS.IMG
                   BOOT/SYSTEM/GEOS.GEO SETUP/ACTIVATE/LOADER.EXE SETUP/ACTIVATE/VERSION.TXT)
-        awk -v tag="$version" '/^versionTag[ \t]*=/ {
-                 sub(/^versionTag[ \t]*=[ \t]*/, ""); sub(/[ \t\r]+$/, "")
-                 if ("x" $0 != "x" tag) exit 1; n++
-             }
-             END {if (n != 1) exit 1}' "$tree/BOOT/NET.INI" || die "Wrong PC/GEOS versionTag."
+        LC_ALL=C awk -v tag="$version" -v language="$language" '
+            function trim(s) {sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s}
+            {
+                # Match the updater line buffer, not its read-block position.
+                if (length($0)>4095 || index($0, sprintf("%c", 0))) exit 1
+                line=trim($0)
+                if (substr(line,1,1)=="[") {systemSection=(tolower(line)=="[system]"); next}
+                if (!systemSection) next
+                equal=index(line,"="); if (!equal) next
+                key=tolower(trim(substr(line,1,equal-1))); value=trim(substr(line,equal+1))
+                if (key=="versiontag" || key=="languagetag" || key=="platform") {
+                    if (seen[key]++) exit 1
+                    expected=(key=="versiontag" ? tag : (key=="languagetag" ? language : "pm32"))
+                    if ("x" value != "x" expected) exit 1
+                }
+            }
+            END {if (!seen["versiontag"] || !seen["languagetag"] || !seen["platform"]) exit 1}
+        ' "$tree/BOOT/NET.INI" || die "Wrong PC/GEOS system metadata."
     else
         required=(binl64/basebox binmac/basebox binnt64/basebox.exe binrpi64/basebox
                   ensemble-run.sh ensemble-run.cmd ensemble-linux-deps.sh basebox.launch.templ.conf)
@@ -334,10 +401,12 @@ build_variant() {
     local variant_output_dir="$3"
     local package_version="$4"
     local language_suffix="$5"
+    local language_tag=EN
 
+    if [[ $variant_key == german ]]; then language_tag=DE; fi
     init_variant_workspace "$variant_key"
     download_file "$geos_zip_url" "$GEOS_ZIP_PATH"
-    extract_component "$GEOS_ZIP_PATH" "$GEOS_EXTRACT_DIR" FREEGEOS
+    extract_component "$GEOS_ZIP_PATH" "$GEOS_EXTRACT_DIR" FREEGEOS "$language_tag"
     prepare_output_paths "$variant_output_dir" "$package_version" "$language_suffix"
     stage_ensemble_tree
     build_archive
