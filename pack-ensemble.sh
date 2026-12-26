@@ -284,8 +284,15 @@ extract_component() {
         [[ -s "$dest/ENSEMBLE/ENSEMBLE.BAT" &&
            ! -e "$tree/SETUP/ACTIVATE/ENSEMBLE.BAT" ]] ||
             die "Invalid DOS startup files."
+        # Keep this NC payload list equal to GSetup and EnsUpd requirements.
         required=(GSETUP.EXE GSETUP.BAT GINST.BAT GACT.BAT BOOT/NET.INI BOOT/GFS.IMG
-                  BOOT/SYSTEM/GEOS.GEO SETUP/ACTIVATE/LOADER.EXE SETUP/ACTIVATE/VERSION.TXT)
+                  BOOT/SYSTEM/GEOS.GEO BOOT/SYSTEM/HOSTIF.GEO
+                  BOOT/SYSTEM/FS/NTFAT.GEO BOOT/SYSTEM/FS/MS4.GEO
+                  BOOT/SYSTEM/FS/MSLF.GEO BOOT/SYSTEM/FS/DRI.GEO
+                  BOOT/SYSTEM/FS/CDROM.GEO BOOT/SYSTEM/FS/MSNET.GEO
+                  BOOT/SYSTEM/FS/OS2.GEO BOOT/SYSTEM/FS/MEGAFILE.GEO
+                  BOOT/SYSTEM/FS/HOSTFS.GEO
+                  SETUP/ACTIVATE/LOADER.EXE SETUP/ACTIVATE/VERSION.TXT)
         LC_ALL=C awk -v tag="$version" -v language="$language" '
             function trim(s) {sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s}
             {
